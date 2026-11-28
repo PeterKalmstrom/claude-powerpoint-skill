@@ -4418,6 +4418,8 @@ class kBuildDeckApp:
         try:
             from contact_sheet import kContactSheet
             from render_lo import kLoRenderer
+            from structure_check import kStructureCheck  # an external package validator, when one is configured (PPTX_VALIDATOR)
+            kStructureCheck.AddToReport(Out, Report)
             if not kLoRenderer.Available():
                 return
             Dir = os.path.splitext(Out)[0] + "-render"

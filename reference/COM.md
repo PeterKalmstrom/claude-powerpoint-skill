@@ -133,15 +133,24 @@ is content: keep it exactly, and report anything that looks accidental.**
 **Use the tool** — [`scripts/harvest_edits.py`](../scripts/harvest_edits.py) (any OS) does all of this:
 
 ```bash
-python scripts/harvest_edits.py manifest deck.pptx                    # after every build
-python scripts/harvest_edits.py harvest deck.pptx --store edits/      # before rebuilding
+python scripts/harvest_edits.py record deck.pptx                      # after every build
+python scripts/harvest_edits.py harvest deck.pptx                     # before rebuilding
 python scripts/build_deck.py spec.json --out new.pptx                 # rebuild
-python scripts/harvest_edits.py restore new.pptx --store edits/ --out final.pptx
+python scripts/harvest_edits.py apply new.pptx --out deck.pptx        # put the edits back (and record)
+python scripts/harvest_edits.py list | enable KEY | disable KEY | drop KEY
 ```
 
 It keeps edited slides XML-exactly (with their pictures and charts), re-inserts added slides after the slide they
-followed, keeps deleted slides deleted, and lets everything else take the new build. Read its output: every
-decision is listed.
+followed, keeps deleted slides deleted and moved slides moved, and lets everything else take the new build. Read
+its output: every decision is listed. A **CONFLICT** (the spec changed a slide after it was hand-edited) keeps the
+hand edit and names the slide; an **ORPHAN** (the slide left the spec, no unique similar slide takes it) stops
+`apply` until you `disable` / `drop` it or pass `--allow-orphans`.
+
+**The format.** The files in `hand-edits/` beside the deck - `last-build.json` (each slide's key, fingerprint and
+texts), `hand-edits.json` (one override per slide) and frozen `store-*.pptx` - are plain JSON and decks, so another
+builder can share them. A shape named `PageNumber` counts as the footer (`--footer-pattern` adds a text rule), and a
+`kPptBuildId` custom property that does not match the record is refused. Decks recorded with the old `manifest` /
+`edits/` files: run `adopt --edited deck.pptx --base <the build>` once.
 
 **Working pattern (what the tool does):**
 1. Before saving a rebuild, fingerprint the deck on disk against the last build's manifest, and copy every changed,
@@ -170,6 +179,29 @@ decision is listed.
 
 `Presentation.SaveCopyAs(path, …)` fails on a path that mixes `/` and `\` ("PowerPoint can't save ^0 to ^1").
 Pass `os.path.normpath(os.path.abspath(path))`.
+
+### Measured COM behaviour that the documentation gets wrong or leaves out
+
+Read back from a saved deck by a COM probe (2026-09-27; PowerShell 7 against
+desktop PowerPoint - the object model is the one pywin32 drives, only the argument binder differs). Number = the
+probe's row.
+
+| Do this | Because (measured) |
+|---|---|
+| Find a content layout's body as placeholder type **7** (Object) as well as 2 (Body) | "Title and Content" has type 1 + type **7**; the XML is `<p:ph idx="1"/>` with no `type` (#3) |
+| Expect placeholder geometry to be **inherited** | filled placeholders save `<p:spPr/>` with no `a:xfrm` (#5) - read positions through the layout |
+| COM `IndentLevel` 2 = OOXML `lvl="1"` | off by one between the two (#7) |
+| Hyperlinks through the legacy `TextFrame.TextRange…ActionSettings(1).Hyperlink` | `TextRange2` has no `ActionSettings` (#8); a link adds no colour or underline to the run (#9) |
+| Tint theme text with `Font.Color.ObjectThemeColor` + `Brightness` | saves `schemeClr` + `lumMod/lumOff` - it re-themes (#12) |
+| Never rely on shrink-on-overflow in a windowless save | `AutoSize = 2` saves `normAutofit` **without** `fontScale`; the font still reads full size, the renderer decides (#14) |
+| Flip **before** rotating, then read `Rotation` back | flipping after rotating mirrors the angle: 15° became 345° (#15) |
+| Crop knowing the frame moves | `CropLeft` shrinks the shape; the picture is not scaled (#17) |
+| Treat `AddLine` output as a connector | it saves as `p:cxnSp` (#19); connector site 1 = XML `idx="0"` (#21) |
+| Re-check z-order after `Group()` | the group takes the front-most member's position, so other members move in document order (#23) |
+| Expect transitions in markup-compatibility blocks | a fade saves as `<mc:AlternateContent><mc:Choice Requires="p14">` (#26) |
+| Turn slide numbers on knowing it adds a shape | `HeadersFooters.SlideNumber.Visible` adds an `sldNum` placeholder holding the cached number (#27) |
+| Look tags up by the upper-case name | `Tags.Add("buildId", "abc-Def")` stores `BUILDID` = `abc-Def`: name upper-cased, value kept (#28) |
+| PDF: `SaveCopyAs(path, 32)` - never format 11 | 32 writes a real PDF (#29); **11 silently writes a ZIP named `.pdf`** (#31) |
 
 ### Filtering shapes — `HasTextFrame` is NOT "is this a text shape"
 

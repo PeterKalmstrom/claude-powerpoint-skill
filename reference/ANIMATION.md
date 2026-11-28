@@ -64,8 +64,40 @@ object). Each step:
 ]
 ```
 
+**Which effects are proven.** *Read back* = this XML was opened and played in desktop PowerPoint (2026-11-28: fade,
+float_up, wipe from the top and a curved path from a built deck, all 18 effects kept); *same shape* = the same XML
+with other numbers, accepted by construction but not read back - open the deck once before relying on it in front of
+people.
+
+| `effect` | PowerPoint | presetID / subtype | Status |
+|---|---|---|---|
+| `appear` | Appear | 1 / 0 | same shape |
+| `fade` | Fade | 10 / 0 | read back |
+| `float_up` | Float Up (fade + rise, eased out) | 37 / 0 | read back |
+| `wipe` from `top` | Wipe | 22 / 1 | read back |
+| `wipe` from `left` / `right` / `bottom` | Wipe | 22 / 8 · 2 · 4 | same shape |
+| `zoom` (from a scale, default 0.5) | Zoom | 53 / 16 | same shape |
+| `path` | Custom motion path | 0 / 0, class `path` | read back (a curve) |
+
+`ease` maps to PowerPoint's accel/decel: `in` 100000/0, `out` 0/100000, `in_out` 50000/50000.
+
 A build that runs past 5 s is a `fit:` error (`animate_long`). Use a motion path for **travel** - a token moving
 along a process, a marker to its place - not to decorate.
+
+### Time each beat to the spoken word (beat table)
+
+A beat lands best on the word that names it: the figure appears as the presenter says it, not before. Plan it
+before writing `animate` (idea from cinematic-skill, MIT):
+
+1. Write `notes.say` first, then mark one **cue word** per beat (the number, the name, the verb).
+2. Make a beat table per animated slide - `beat | cue word | target | effect`. One beat per sentence at most; a
+   beat with no cue word in `say` is decoration - drop it.
+3. For an automatic build, set `at` = words before the cue / 2.5 (about 150 spoken words a minute) and round to
+   0.1 s; on a click-driven talk keep the order of the table and let the presenter click on the cue.
+4. Say the notes aloud once with a stopwatch (or PowerPoint *Rehearse Timings*); move any `at` that lands early.
+
+Spoken digits read differently from written ones - write the number in `say` as the presenter will say it
+("twelve seconds"), the slide keeps the digits.
 
 ### Check the build without playing it: the onion sheet
 
@@ -74,6 +106,7 @@ of frames (before the build, then after every beat - effects that start together
 finished slide over a faint ghost of where the moving shapes start, each beat numbered where its shapes arrive,
 every motion path drawn in amber with its end marked. Look at it once: wrong order, a path that overshoots or
 leaves the slide, or too many beats show at a glance. It reads any deck's native animation, built or not; renders
-through LibreOffice (any OS) or PowerPoint (Windows).
+through LibreOffice (any OS) or PowerPoint (Windows). The sheet shows order and paths, not speed or easing: to see
+those, play the slide in PowerPoint, or export it as a video (File > Export > Create a Video).
 
 ---

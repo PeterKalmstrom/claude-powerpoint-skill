@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Hand edits: one override per slide.** `scripts/harvest_edits.py` keeps people's edits in `hand-edits/` beside the
+  deck - `last-build.json`, `hand-edits.json` (edit / add / delete / move, each can be enabled, disabled or dropped)
+  and frozen `store-*.pptx`. New commands `record` / `harvest` / `apply` / `list` / `enable` / `disable` / `drop` /
+  `adopt`; moved slides are kept; CONFLICT (the spec changed a hand-edited slide) is reported, ORPHAN stops `apply`
+  (`--allow-orphans`). `manifest` / `restore` remain as aliases; decks recorded with the old `edits/` files: `adopt`
+  once. New classes `kHandEditStore`, `kHandEditHarvest`, `kHandEditApply`.
+- **Structure check** (`scripts/structure_check.py`, optional): runs a package validator configured in
+  `PPTX_VALIDATOR` (parts, content types, relationships, ids, schema child order); `build_deck.py --check` adds its
+  findings as `structure` errors when one is configured, and skips it otherwise.
+- **reference/ANIMATION.md**: an effect table with presetID / subtype and which recipes were played back in PowerPoint.
+- **reference/COM.md**: "Measured COM behaviour" - 14 rules from a COM probe (placeholder type 7, no `fontScale` on a
+  windowless save, flip before rotate, `SaveCopyAs` format 11 writes a ZIP named `.pdf`, ...).
+
 - **HyperFrames clips in decks** (owner request 2026-10-26). New section *HyperFrames Integration* in
   `reference/MEDIA.md`: catalog block, brand kit (`brand.css` with `--brand-*` variables), data, type floor, render,
   then embed with a poster frame. It also covers transparent WebM/MOV overlays over native slide content (alpha

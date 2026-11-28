@@ -790,6 +790,63 @@ class kSelfTest:
             kS.GlobalErrorHandler(e, "kSelfTest.CheckTextFit")
             return
 
+    def CheckStructure(self):
+        """structure_check: the configured validator passes a built deck and fails a broken file; skipped without one."""
+        if kS.ErrorMode:
+            return
+        try:
+            from structure_check import kStructureCheck
+            if not kStructureCheck.Validator():
+                self.Say("SKIP  structure_check: no validator configured (set PPTX_VALIDATOR, node on PATH)")
+                return
+            Dir = os.path.join(self.Tmp, "structure")
+            os.makedirs(Dir, exist_ok=True)
+            Spec = {"direction": "clean-corporate", "slides": [
+                {"id": "a", "pattern": "statement", "title": "Structure stays sound", "animate": [
+                    {"target": "Title 1", "effect": "fade"},
+                    {"target": "Title 1", "effect": "path", "path": [[100, 0]], "at": 0.6}]}]}
+            self.WriteJson(Spec, os.path.join(Dir, "spec.json"))
+            Deck, Bad = os.path.join(Dir, "deck.pptx"), os.path.join(Dir, "bad.pptx")
+            self.RunScript("build_deck.py", os.path.join(Dir, "spec.json"), "--out", Deck)
+            with open(Bad, "wb") as Fh:
+                Fh.write(b"PK")
+            Code, Out = self.RunScript("structure_check.py", Deck)
+            self.Check("structure_check: a built deck with animation passes the validator", Code == 0, Out)
+            Code, Out = self.RunScript("structure_check.py", Bad)
+            self.Check("structure_check: a broken file fails it", Code == 1 and "could not be read" in Out, Out)
+        except Exception as e:
+            kS.GlobalErrorHandler(e, "kSelfTest.CheckStructure")
+            return
+
+    def CheckHarvestFixtureCompat(self):
+        """With HAND_EDIT_FIXTURES set (a folder with pkg-sample.pptx and pkg-sample.expected.json written by another
+        implementation of the hand-edits/ format): fingerprints, texts and keys equal its, so both can share one store."""
+        if kS.ErrorMode:
+            return
+        try:
+            Folder = os.environ.get("HAND_EDIT_FIXTURES", "")
+            if not Folder or not os.path.isfile(os.path.join(Folder, "pkg-sample.expected.json")):
+                self.Say("SKIP  harvest_edits: fingerprint compatibility (set HAND_EDIT_FIXTURES)")
+                return
+            from harvest_edits import kSlideFingerprint
+            with open(os.path.join(Folder, "pkg-sample.expected.json"), encoding="utf-8") as Fh:
+                Expected = json.load(Fh)["slides"]
+            Fp = kSlideFingerprint("^ALSO\\s+·\\s+\\d+$")
+            Slides = list(Presentation(os.path.join(Folder, "pkg-sample.pptx")).slides)
+            Same = [Fp.Fingerprint(Sl) == E["fingerprint"] and Fp.Texts(Sl) == E["texts"]
+                    for Sl, E in zip(Slides, Expected)]
+            Keys, Seen = [], {}
+            for Sl in Slides:
+                Base = kSlideFingerprint.Slug(" ".join(Fp.Texts(Sl)[:3]))
+                Seen[Base] = Seen.get(Base, 0) + 1
+                Keys.append(Base if Seen[Base] == 1 else f"{Base}-{Seen[Base]}")
+            self.Check("harvest_edits: fingerprints, texts and keys equal the reference fixture's for every slide",
+                       len(Same) == len(Expected) and all(Same) and Keys == [E["computed_key"] for E in Expected],
+                       f"{sum(Same)}/{len(Expected)} slides")
+        except Exception as e:
+            kS.GlobalErrorHandler(e, "kSelfTest.CheckHarvestFixtureCompat")
+            return
+
     def CheckHarvest(self):
         """harvest_edits: hand edits survive a rebuild."""
         if kS.ErrorMode:
@@ -804,7 +861,13 @@ class kSelfTest:
             self.WriteJson(Spec, os.path.join(Harvest, "spec.json"))
             DeckPath = os.path.join(Harvest, "deck.pptx")
             self.RunScript("build_deck.py", os.path.join(Harvest, "spec.json"), "--out", DeckPath)
-            self.RunScript("harvest_edits.py", "manifest", DeckPath)
+            Store = os.path.join(Harvest, "hand-edits")
+            Code, Out = self.RunScript("harvest_edits.py", "record", DeckPath)
+            Recorded = json.load(open(os.path.join(Store, "last-build.json"), encoding="utf-8")) \
+                if os.path.exists(os.path.join(Store, "last-build.json")) else {}
+            self.Check("harvest_edits: record writes last-build.json keyed by the spec ids",
+                       [Sl["key"] for Sl in Recorded.get("slides", [])] == ["a", "b", "c"]
+                       and len(Recorded.get("file_sha256", "")) == 64, Out)
             Deck = Presentation(DeckPath)
             Deck.save(os.path.join(Harvest, "resaved.pptx"))
             Deck.slides[0].shapes.title.text = "First claim, reworded by a colleague"
@@ -820,26 +883,50 @@ class kSelfTest:
             IdList.remove(Gone)
             Deck.save(DeckPath)
             Code, Out = self.RunScript("harvest_edits.py", "harvest", os.path.join(Harvest, "resaved.pptx"),
-                                       "--manifest", os.path.join(Harvest, "deck.manifest.json"), "--store",
-                                       os.path.join(Harvest, "none"))
-            self.Check("harvest_edits: a plain re-save is not an edit", "0 slide(s) harvested, 0 deletion(s)" in Out, Out)
-            Code, Out = self.RunScript("harvest_edits.py", "harvest", DeckPath, "--store", os.path.join(Harvest, "store"))
-            self.Check("harvest_edits: finds the edit, the added slide and the deletion",
-                       "edited   a" in Out and "added" in Out and "deleted  c" in Out, Out)
+                                       "--dir", Store)
+            self.Check("harvest_edits: a plain re-save is not an edit", "re-saved with no slide changes" in Out, Out)
+            Code, Out = self.RunScript("harvest_edits.py", "harvest", DeckPath, "--dir", Store)
+            Overrides = json.load(open(os.path.join(Store, "hand-edits.json"), encoding="utf-8"))["overrides"] \
+                if os.path.exists(os.path.join(Store, "hand-edits.json")) else []
+            Kinds = sorted((Ov["kind"], Ov["key"] if not Ov["key"].startswith("hand-") else "hand") for Ov in Overrides)
+            self.Check("harvest_edits: finds the edit, the added slide and the deletion as overrides in hand-edits.json",
+                       Kinds == [("add", "hand"), ("delete", "c"), ("edit", "a")]
+                       and all(Ov.get("store", "").startswith("store-") for Ov in Overrides if Ov["kind"] != "delete"),
+                       str(Kinds) + Out)
             Spec["slides"][1]["title"] = "Second claim, updated in the spec"
             self.WriteJson(Spec, os.path.join(Harvest, "spec.json"))
             Rebuilt = os.path.join(Harvest, "rebuilt.pptx")
             self.RunScript("build_deck.py", os.path.join(Harvest, "spec.json"), "--out", Rebuilt)
             Final = os.path.join(Harvest, "final.pptx")
-            Code, Out = self.RunScript("harvest_edits.py", "restore", Rebuilt, "--store",
-                                       os.path.join(Harvest, "store"), "--out", Final)
+            Code, Out = self.RunScript("harvest_edits.py", "apply", Rebuilt, "--dir", Store, "--out", Final)
             Titles = [Slide.shapes.title.text for Slide in Presentation(Final).slides] if os.path.exists(Final) else []
-            self.Check("harvest_edits: restored deck keeps edits, additions, deletions and spec changes",
+            self.Check("harvest_edits: applied deck keeps edits, additions, deletions and spec changes",
                        Titles == ["First claim, reworded by a colleague", "A slide a colleague added",
                                   "Second claim, updated in the spec"], str(Titles) + Out)
             Duplicates = ([Part for Part, Count in collections.Counter(zipfile.ZipFile(Final).namelist()).items()
                            if Count > 1] if Titles else ["?"])
-            self.Check("harvest_edits: restored file has no duplicate parts", not Duplicates, str(Duplicates))
+            self.Check("harvest_edits: applied file has no duplicate parts", not Duplicates, str(Duplicates))
+            Code, Out = self.RunScript("harvest_edits.py", "harvest", Final, "--dir", Store)
+            self.Check("harvest_edits: the applied deck is recorded, so harvesting it again finds nothing",
+                       "nothing to harvest" in Out, Out)
+            self.RunScript("harvest_edits.py", "disable", "a", "--dir", Store)
+            Code, Out = self.RunScript("harvest_edits.py", "list", "--dir", Store)
+            Again = os.path.join(Harvest, "again.pptx")
+            self.RunScript("harvest_edits.py", "apply", Rebuilt, "--dir", Store, "--out", Again)
+            Titles = [Slide.shapes.title.text for Slide in Presentation(Again).slides] if os.path.exists(Again) else []
+            self.Check("harvest_edits: a disabled override is listed 'off' and no longer applied",
+                       "off edit   a" in Out and Titles[:1] == ["First claim stands"], str(Titles) + Out)
+            Spec["slides"] = [{"id": "z", "pattern": "statement", "title": "Quarterly budget doubles overnight"}]
+            self.WriteJson(Spec, os.path.join(Harvest, "spec.json"))
+            Other = os.path.join(Harvest, "other.pptx")
+            self.RunScript("build_deck.py", os.path.join(Harvest, "spec.json"), "--out", Other)
+            Code, Out = self.RunScript("harvest_edits.py", "apply", Other, "--dir", Store, "--out",
+                                       os.path.join(Harvest, "orphan.pptx"))
+            self.Check("harvest_edits: an edit whose slide left the spec stops apply as an ORPHAN",
+                       Code != 0 and "nowhere to go" in Out and not os.path.exists(os.path.join(Harvest, "orphan.pptx")),
+                       Out[-500:])
+            self.CheckHarvestFixtureCompat()
+            self.CheckStructure()
         except Exception as e:
             kS.GlobalErrorHandler(e, "kSelfTest.CheckHarvest")
             return

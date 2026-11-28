@@ -29,7 +29,7 @@ example covering every pattern is [`examples/spec/sample-deck.json`](../examples
 its output, rendered with LibreOffice, is [`sample-deck.png`](../examples/spec/sample-deck.png).
 
 Hand-edit a built deck freely, but before rebuilding, harvest the edits with `scripts/harvest_edits.py`
-(manifest after each build → harvest before rebuilding → restore after) — see *A generated deck that
+(record after each build → harvest before rebuilding → apply after) — see *A generated deck that
 people also edit* in [COM.md](COM.md#a-generated-deck-that-people-also-edit-in-powerpoint-harvest-before-you-overwrite).
 
 ## Spec shape
